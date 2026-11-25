@@ -1,1 +1,15 @@
-checkpoint-600/
+# training output and model files
+runs/
+checkpoint-*/
+*.pt
+*.pth
+
+# images live outside git (share them via Drive/OneDrive); keep manifests out too
+# since their paths only make sense next to the images
+/data/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/

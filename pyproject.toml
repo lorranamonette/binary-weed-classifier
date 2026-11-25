@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+# lets plain `pytest` import the kudzu package from the repo root
+pythonpath = ["."]
+testpaths = ["tests"]

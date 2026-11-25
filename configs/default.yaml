@@ -1,0 +1,50 @@
+# Default experiment config. Copy this file per experiment instead of editing
+# code. Anything here can also be overridden on the command line:
+#   python -m kudzu.classifier.train --set train.epochs=3 model.backbone=mobilenetv3_large_100
+
+data:
+  # One or more manifest CSVs (format described in kudzu/data/manifests.py). Paths inside
+  # each manifest are relative to that manifest's folder.
+  manifests:
+    - data/inat/manifest.csv
+  # Model output order. Every label in the manifests must be in this list.
+  # Only the positive class's probability is used at inference; the others
+  # just give the model more specific things to learn ("this is poison ivy").
+  classes: [kudzu, lookalike, other]
+  positive_class: kudzu
+  val_frac: 0.15
+  test_frac: 0.15
+  seed: 42
+
+model:
+  # Any timm model name. efficientnet_b0 is a sensible accuracy/speed default;
+  # mobilenetv3_large_100 needs a bit over half the compute.
+  backbone: efficientnet_b0
+  pretrained: true
+  image_size: 224
+
+train:
+  out_dir: runs/baseline
+  epochs: 15
+  batch_size: 32
+  lr: 3.0e-4
+  weight_decay: 0.05
+  freeze_backbone_epochs: 1   # train only the new head at first
+  class_weighting: true       # weight the loss rather than discard images to balance classes
+  num_workers: 4              # set to 0 if Windows gives you DataLoader worker errors
+  device: auto                # auto | cpu | cuda | mps
+
+threshold:
+  # Picked on the validation set after training and saved in the checkpoint.
+  strategy: max_f1            # max_f1 | target_precision
+  target_precision: 0.9
+
+detect:
+  method: tiles        # tiles (uses the classifier above) | yolo (needs box-labeled data)
+  tile_frac: 0.33      # tile side as a fraction of the frame's short side
+  overlap: 0.2
+  merge: true          # merge touching positive tiles into one box
+  smoothing: 0.5       # video only: weight on the previous frame's scores (0 = off)
+  batch_size: 32
+  threshold: null      # null = use the threshold saved with the model
+  yolo_conf: 0.25
