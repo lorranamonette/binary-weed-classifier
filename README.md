@@ -162,10 +162,7 @@ python -m kudzu.demo.fetch_panos --out data/panos --source mapillary --avoid dat
 python -m kudzu.demo.server --weights runs/street/best.pt --panos data/panos
 ```
 
-To run the demo from a fresh clone without downloading or training anything, get two things from a teammate (they are not in git) and put them at these paths:
-
-- `runs/street/best.pt`, the trained model (16 MB)
-- `data/panos/`, holding `locations.json` and the panorama `.jpg` files it lists
+To run the demo from a fresh clone without downloading or training anything, download `kudzu-demo-files.zip` from the [demo-files-v1 release](https://github.com/lorranamonette/binary-weed-classifier/releases/tag/demo-files-v1) and unzip it into the repository folder. It adds the trained model at `runs/street/best.pt` and six panoramas with their `locations.json` in `data/panos/`; neither is in git.
 
 Then run the last command above and open `http://127.0.0.1:8000/`. With no NVIDIA GPU the detector runs on the CPU, so boxes take longer to appear.
 
