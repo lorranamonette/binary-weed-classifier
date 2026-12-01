@@ -25,6 +25,10 @@ kudzu/
   config.py              load the YAML config and command-line overrides
   data/
     fetch_inat.py        download kudzu + look-alike photos from iNaturalist
+    fetch_street.py      download street photos from places without kudzu, as "other" tiles
+    fetch_street_views.py  cut views facing kudzu sightings out of Mapillary panoramas, for labeling
+    street_tiles.py      cut labeled street photos into kudzu and "other" tiles
+    panorama.py          cut an ordinary camera view out of a 360 panorama
     build_manifest.py    build a manifest CSV from folders of your own photos
     manifests.py         read manifests, group-aware train/val/test split
     dataset.py           augmentations and the training dataset
@@ -39,6 +43,10 @@ kudzu/
     detectors.py         TileDetector and YoloDetector
     sources.py           frames from images, folders, video, webcam
     infer.py             run the detector, draw boxes, save video/images, dump tiles
+  demo/
+    server.py            local web page: look around a panorama, boxes appear on the view
+    fetch_panos.py       download 360 panoramas taken near kudzu sightings
+    static/              the page, and the Pannellum viewer it uses
   mlp/
     features.py          save each photo as a feature vector (frozen backbone, or raw pixels)
     numpy_mlp.py         MLP / softmax regression in NumPy with hand-written backprop
@@ -134,6 +142,40 @@ python -m kudzu.detection.infer --weights runs/baseline/best.pt --source walk_03
 
 This saves every tile scoring at least 0.3, with the score at the start of the filename. Sort the tiles by hand into `data/field/kudzu/walk_03/` and `data/field/other/walk_03/`, rebuild the manifest, and retrain. Tiles the model got confidently wrong are the most useful training data you can add.
 
+## 6. Street scenes and the panorama demo
+
+A model trained only on iNaturalist photos has never seen a road, a car or a tree from 20 m away, and it boxes most of every street scene. Two more data sources fix that. The street photos come from KartaView (no account needed) and Mapillary (free token in the `MAPILLARY_TOKEN` environment variable); both are licensed CC BY-SA 4.0.
+
+```
+python -m kudzu.data.fetch_street --out data/street --photos 600
+python -m kudzu.data.fetch_street_views --out data/street_kudzu --panoramas 110
+python -m kudzu.data.street_tiles data/street_kudzu
+python -m kudzu.classifier.crossval --out runs/cv_street --set "data.manifests=[data/inat/manifest.csv, data/street/manifest.csv, data/street_kudzu/manifest.csv]"
+python -m kudzu.classifier.train --set "data.manifests=[data/inat/manifest.csv, data/street/manifest.csv, data/street_kudzu/manifest.csv]" data.test_frac=0 train.out_dir=runs/street
+```
+
+- `fetch_street` downloads summer photos from regions with no kudzu and cuts them into tiles. Every tile is "other" by construction.
+- `fetch_street_views` finds Mapillary panoramas within 40 m of kudzu sightings and saves three ordinary views of each to `data/street_kudzu/photos/`.
+- `street_tiles` reads those photos and `labels.json`, which marks the cells of a 5x3 grid that are kudzu. Tiles are grouped by place so one stretch of road never lands in both train and test.
+- `crossval` gives the score to report: every tile is scored by a model that never saw its place. The last line trains the model the demo uses, on everything (`data.test_frac=0`), so that run has no test score of its own.
+
+The demo is a local web page. Pick a location, look around, and when the view stops moving the page sends it to the detector and draws the boxes, which stay attached to the scene as you pan. Each box is tagged with the kudzu probability of its most confident tile.
+
+```
+python -m kudzu.demo.fetch_panos --out data/panos --source mapillary --avoid data/street_kudzu
+python -m kudzu.demo.fetch_panos --out data/panos --source mapillary --avoid data/street_kudzu --weights runs/street/best.pt
+python -m kudzu.demo.server --weights runs/street/best.pt --panos data/panos
+```
+
+To run the demo from a fresh clone without downloading or training anything, get two things from a teammate (they are not in git) and put them at these paths:
+
+- `runs/street/best.pt`, the trained model (16 MB)
+- `data/panos/`, holding `locations.json` and the panorama `.jpg` files it lists
+
+Then run the last command above and open `http://127.0.0.1:8000/`. With no NVIDIA GPU the detector runs on the CPU, so boxes take longer to appear.
+
+`fetch_panos` downloads a summer 360 panorama near each kudzu sighting, then (with `--weights`) keeps the ones where the detector boxes the most. `--avoid` leaves out any panorama on a drive the training photos came from or within 500 m of one of their sightings, so the demo shows only places the model has never seen. KartaView has almost no panoramas near kudzu; Mapillary has many more. `data/panos/locations.json` lists the scenes; an ordinary photo works too if its entry gives the angles it covers (`"haov": 80, "vaov": 45`).
+
 ## Hand-built classifier (NumPy)
 
 A one-hidden-layer network written in NumPy, with hand-derived backprop and a numerical gradient check. It trains on fixed feature vectors, not pixels: the frozen pretrained backbone turns each photo into 1,280 numbers once, and the NumPy code does everything after that.
@@ -166,6 +208,10 @@ Ultralytics is AGPL-3.0, which is fine for a class project.
 
 ## Not verified yet
 
-- No field footage has been through the detector. All numbers are on iNaturalist photos; kudzu had died back for the season before data collection.
+- No field footage has been through the detector. All numbers are on iNaturalist photos and tiles of street imagery; kudzu had died back for the season before data collection.
 - The YOLO path hasn't been run (no ultralytics install and no box labels yet).
+- The street-level score rests on little data: 320 kudzu tiles from 21 places, and two places hold 175 of them. Cells where kudzu covered less than half were left out, so it is a score on clear-cut tiles.
+- The street tile labels have had two passes and no independent check.
+- Street tiles are grouped by shared drive, not by distance. Eight pairs of sightings less than 300 m apart are in different groups; none has kudzu on both sides.
+- The KartaView photos in `data/street_kudzu/photos` were downloaded with a one-off script that is not in this repo, so only the Mapillary part of that folder can be rebuilt from here.
 - Calibration was checked on whole iNaturalist test photos only (expected calibration error 0.035). The percentage on a box comes from a tile of a wider scene, where the score has not been checked.
