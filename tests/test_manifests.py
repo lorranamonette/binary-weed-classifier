@@ -61,3 +61,10 @@ def test_unknown_label_is_rejected(tmp_path):
     pd.DataFrame([{"path": "a.jpg", "label": "kudzoo"}]).to_csv(csv, index=False)
     with pytest.raises(ValueError, match="kudzoo"):
         read_manifests(csv, CLASSES)
+
+
+def test_manifests_with_and_without_optional_columns_mix(tmp_path):
+    pd.DataFrame([{"path": "a.jpg", "label": "kudzu"}]).to_csv(tmp_path / "plain.csv", index=False)
+    pd.DataFrame([{"path": "b.jpg", "label": "other", "split": "test"}]).to_csv(tmp_path / "split.csv", index=False)
+    loaded = read_manifests([tmp_path / "plain.csv", tmp_path / "split.csv"], CLASSES)
+    assert list(loaded["split"]) == ["", "test"]

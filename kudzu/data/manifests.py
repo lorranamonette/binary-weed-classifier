@@ -36,6 +36,10 @@ def read_manifests(paths, classes):
         # Joining with an absolute path keeps the absolute path, so a
         # splits.csv written by a training run can be read back as a manifest.
         df["path"] = [str((manifest.parent / p).resolve()) for p in df["path"]]
+        # per file, so mixing manifests with and without a column leaves no NaN after concat
+        for col in OPTIONAL_COLUMNS:
+            if col not in df.columns:
+                df[col] = ""
         frames.append(df)
     df = pd.concat(frames, ignore_index=True)
 
@@ -43,9 +47,6 @@ def read_manifests(paths, classes):
     if unknown:
         raise ValueError(f"labels not listed in data.classes: {unknown}")
 
-    for col in OPTIONAL_COLUMNS:
-        if col not in df.columns:
-            df[col] = ""
     no_group = df["group"] == ""
     if no_group.any():
         print(f"warning: {no_group.sum()} rows have no group, so each of those "
