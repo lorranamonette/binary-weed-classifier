@@ -229,6 +229,56 @@ def plot_compare(curves, out):
     plt.close(fig)
 
 
+def plot_f1_by_source(by_source, out, labels=None):
+    """Headline chart: F1 per model, one bar per source that has kudzu in it.
+
+    labels maps a source to the name shown in the legend. Colors are the first
+    two slots of a palette checked for color-vision deficiency; values are
+    printed on every bar so no reading depends on color alone.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import FancyBboxPatch
+
+    labels = labels or {}
+    sources = [s for s in by_source["source"].unique() if by_source.loc[by_source["source"] == s, "positives"].gt(0).all()]
+    models = list(dict.fromkeys(by_source["model"]))
+    colors = ["#257de0", "#f47230", "#00b894"]  # categorical slots 1-3, fixed order
+    ink, muted, grid = "#191919", "#666666", "#e6e6e6"
+    bar, gap = 0.30, 0.04  # bar height and the surface gap between a model's bars, in axis units
+
+    fig, ax = plt.subplots(figsize=(8, 0.9 + 0.75 * len(models)))
+    for j, source in enumerate(sources):
+        f1 = by_source[by_source["source"] == source].set_index("model").loc[models, "f1"]
+        for i, value in enumerate(f1):
+            y = len(models) - 1 - i + (len(sources) - 1) / 2 * (bar + gap) - j * (bar + gap)
+            # square at the baseline, 4px-ish rounded at the data end
+            ax.add_patch(FancyBboxPatch((0, y - bar / 2), value, bar, boxstyle="round,pad=0,rounding_size=0.008",
+                                        mutation_aspect=1 / 0.25, linewidth=0, facecolor=colors[j]))
+            ax.add_patch(plt.Rectangle((0, y - bar / 2), min(value, 0.01), bar, linewidth=0, facecolor=colors[j]))
+            ax.text(value + 0.012, y, f"{value:.2f}", va="center", ha="left", fontsize=10, color=ink)
+        ax.bar(0, 0, color=colors[j], label=labels.get(source, source))  # legend entry only
+    ax.set_yticks(range(len(models)), list(reversed(models)), fontsize=10, color=ink)
+    ax.set_xlim(0, 1.08)
+    ax.set_ylim(-0.6, len(models) - 0.4)
+    ax.set_xticks([0, 0.25, 0.5, 0.75, 1.0])
+    ax.tick_params(axis="x", colors=muted, labelsize=9, length=0)
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="x", color=grid, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "left", "bottom"):
+        ax.spines[side].set_visible(False)
+    ax.set_xlabel("F1 on the same test images (higher is better)", color=muted, fontsize=9)
+    ax.set_title("Kudzu classifier: fine-tuning vs. simpler models", loc="left", color=ink, fontsize=12, pad=26)
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncols=len(sources), frameon=False, fontsize=9,
+              labelcolor=ink, handlelength=1.0, borderaxespad=0.2)
+    fig.patch.set_facecolor("white")
+    fig.tight_layout()
+    fig.savefig(out / "f1_by_source.png", dpi=200)
+    plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -264,6 +314,8 @@ def main():
         print(table[cols].round(4).to_string())
         if len(by_source):
             by_source.to_csv(out / "compare_by_source.csv", index=False)
+            plot_f1_by_source(by_source, out, {"inat": "Plant photos (iNaturalist)",
+                                               "street-near": "Street views near kudzu"})
             print("\nby source:\n", by_source.set_index(["source", "model"])[cols].round(4).to_string())
 
 

@@ -14,6 +14,10 @@ Run on 2026-12-01 and 2026-12-02 on an Apple M2 Pro (16 GB), training on the GPU
 | Fine-tuning vs. the best frozen-feature model, same test split | Photos: F1 0.910 vs. 0.834. Street kudzu: AP 0.60 vs. 0.51 |
 | Full detector on a 1280×720 frame, ONNX Runtime on the M2 Pro CPU | **5.5 frames/s** (EfficientNet-B0), **9.1 frames/s** (MobileNetV3, speed only, untrained) |
 
+![F1 of four models on plant photos and on street views near kudzu, same test images](docs/results/f1_by_source.png)
+
+*Same test images for all four models: fold 0 of section 1, the hardest street fold. Averaged over all five folds, the fine-tuned model's street F1 is 0.69. Details in section 2b.*
+
 The main finding: **the classifier recognizes kudzu in plant photos well, but finding it in a street view is much harder.** The street score is also far less certain, because it rests on 320 kudzu tiles from 21 places.
 
 ## Data

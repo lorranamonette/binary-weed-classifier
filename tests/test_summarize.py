@@ -4,7 +4,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from kudzu.classifier.summarize import binary_metrics, compare_runs, summarize_cv
+from kudzu.classifier.summarize import binary_metrics, compare_runs, plot_f1_by_source, summarize_cv
 
 
 def write_fold(fold, rows, threshold=0.5):
@@ -69,3 +69,5 @@ def test_compare_by_source_lines_up_mlp_rows_with_splits(tmp_path):
     street = by_source[(by_source.model == "mlp") & (by_source.source == "street-near")].iloc[0]
     assert street["n"] == 2 and street["recall"] == 0.0 and street["specificity"] == 0.0
     assert by_source[(by_source.model == "tuned") & (by_source.source == "street-near")].iloc[0]["f1"] == 1.0
+    plot_f1_by_source(by_source, tmp_path)
+    assert (tmp_path / "f1_by_source.png").stat().st_size > 0
