@@ -120,6 +120,32 @@ def plot_histories(cv_dir, out):
     plt.close(fig)
 
 
+def plot_source_pr(cv_dir, out, positive="kudzu"):
+    """One test precision-recall curve per fold, for each source that has kudzu in it."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from sklearn.metrics import precision_recall_curve
+
+    folds = sorted(Path(cv_dir).glob("fold*/test/predictions.csv"))
+    preds = {f.parent.parent.name: pd.read_csv(f, keep_default_na=False) for f in folds}
+    sources = sorted({s for p in preds.values() for s in p.loc[p["label"] == positive, "source"] if s})
+    for source in sources:
+        fig, ax = plt.subplots(figsize=(6, 5))
+        for name, p in preds.items():
+            p = p[p["source"] == source]
+            y, s = (p["label"] == positive).to_numpy(), p["score"].to_numpy(float)
+            if y.any() and (~y).any():
+                precision, recall, _ = precision_recall_curve(y, s)
+                ax.plot(recall, precision, label=f"{name} ({y.sum()} {positive}, AP {average_precision_score(y, s):.2f})")
+        ax.set(xlabel="recall", ylabel="precision", xlim=(0, 1), ylim=(0, 1.02),
+               title=f"Test precision-recall per fold: {source}")
+        ax.legend(loc="lower left")
+        fig.tight_layout()
+        fig.savefig(out / f"pr_by_fold_{source}.png", dpi=150)
+        plt.close(fig)
+
+
 def load_run(run, positive="kudzu"):
     """(truth, kudzu score, threshold) for a run's test set."""
     run = Path(run)
@@ -197,6 +223,7 @@ def main():
         across.to_csv(out / "across_folds.csv")
         (out / "pooled.json").write_text(json.dumps(pooled, indent=2))
         plot_histories(args.cv_dir, out)
+        plot_source_pr(args.cv_dir, out)
         pd.set_option("display.width", 200)
         print("mean and std over folds:\n", across.round(4).to_string())
         print("\npooled over folds (95% interval from resampling groups):\n", json.dumps(pooled, indent=2))

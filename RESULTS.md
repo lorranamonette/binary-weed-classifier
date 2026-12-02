@@ -1,6 +1,6 @@
 # Results
 
-What the kudzu classifier scores, how it compares with simpler models, and how fast it runs on a laptop CPU. All numbers are on **iNaturalist photos and kudzu-free street tiles**. None of them comes from field footage, and none measures how well the detector finds kudzu *in a street scene* (see [Limitations](#limitations)).
+What the kudzu classifier scores, how it compares with simpler models, and how fast it runs on a laptop CPU. All numbers are on **iNaturalist photos and tiles of street imagery**. None of them comes from field footage (see [Limitations](#limitations)).
 
 Run on 2026-12-01 and 2026-12-02 on an Apple M2 Pro (16 GB), training on the GPU via MPS. Commands are run from the repository root with the virtual environment active.
 
@@ -8,23 +8,74 @@ Run on 2026-12-01 and 2026-12-02 on an Apple M2 Pro (16 GB), training on the GPU
 
 | | Result |
 |---|---|
-| Kudzu vs. not, 5-fold cross-validation (fine-tuned EfficientNet-B0) | **F1 0.911 ± 0.013**, **average precision 0.969 ± 0.006**, **ROC-AUC 0.990 ± 0.002** (mean ± std over folds) |
-| Kudzu-free street tiles wrongly flagged as kudzu | **14 of 3,498 (0.4%)** |
+| Kudzu in iNaturalist photos, 5-fold cross-validation (fine-tuned EfficientNet-B0) | **F1 0.922 ± 0.010**, **average precision 0.978 ± 0.006** (mean ± std over folds) |
+| **Kudzu in street views, same cross-validation** | **F1 0.69 ± 0.11**, **average precision 0.80 ± 0.13**. Pooled over folds: F1 0.70, 95% interval [0.51, 0.84] |
+| Kudzu-free street tiles wrongly flagged as kudzu | 13 of 3,498 (0.4%) |
 | Fine-tuning vs. the best frozen-feature model, same test split | F1 0.910 vs. 0.834, AP 0.967 vs. 0.923 |
 | Full detector on a 1280×720 frame, ONNX Runtime on the M2 Pro CPU | **5.5 frames/s** (EfficientNet-B0), **9.1 frames/s** (MobileNetV3, speed only, untrained) |
 
+The main finding: **the classifier recognizes kudzu in plant photos well, but finding it in a street view is much harder.** The street score is also far less certain, because it rests on 320 kudzu tiles from 21 places.
+
 ## Data
 
-| Source | Command | Images | Classes |
+| Source | Images | Classes | Used in |
 |---|---|---|---|
-| iNaturalist | `python -m kudzu.data.fetch_inat --out data/inat` | 5,300 photos from 2,337 photographers | 2,000 kudzu, 1,700 look-alikes, 1,600 other plants |
-| KartaView street tiles | `python -m kudzu.data.fetch_street --out data/street --photos 600` | 3,498 tiles from 301 drives | all "other" (photographed where kudzu does not grow) |
+| iNaturalist (`fetch_inat`) | 5,300 photos | 2,000 kudzu, 1,700 look-alikes, 1,600 other plants | sections 1 and 2 |
+| KartaView street tiles (`fetch_street`) | 3,498 tiles from 301 drives | all "other" (photographed where kudzu does not grow) | sections 1 and 2 |
+| Street views near kudzu sightings (`fetch_street_views` + `street_tiles`) | 10,091 tiles cut from 822 hand-labeled photos, 157 places | 320 kudzu, 9,771 other | section 1 only |
 
-Both were downloaded fresh for this report. iNaturalist returns the newest observations first, so this is not the same set of photos as earlier team runs. The street download uses a fixed seed and gave the same tile and drive counts as the earlier run.
+There are two copies of the data:
 
-**Not included:** the street views facing kudzu (`data/street_kudzu`), because their hand-made `labels.json` is not in the repository. This means there are **no street-level kudzu examples** in training or testing.
+- **Team data** (section 1): the copy the earlier team runs used, shared outside git by a teammate and placed in `data/team/`. It is the only copy with the street views near kudzu, whose hand-made `labels.json` is not in the repository. Its counts match those reported in the earlier commits: 822 photos, 320 kudzu and 9,771 other tiles in 157 groups, and 21 places with kudzu, two of which hold 175 of the 320.
+- **Fresh download** (section 2, and section 1b): iNaturalist and KartaView downloaded again for this report with the commands in the README (`data/inat`, `data/street`). iNaturalist returns the newest observations first, so only 2,732 of the 5,300 photos are the same as in the team data. The KartaView download gave the same tile and drive counts, but not the same tiles.
 
-## 1. Cross-validation (headline result)
+## 1. Cross-validation with street kudzu (headline result)
+
+```
+python -m kudzu.classifier.crossval --out runs/cv_street --folds 5 \
+    --set "data.manifests=[data/team/inat/manifest.csv, data/team/street/manifest.csv, data/team/street_kudzu/manifest.csv]" train.num_workers=6
+python -m kudzu.classifier.summarize cv runs/cv_street
+```
+
+This is the README's section 6 cross-validation command, pointed at the team data. The training setup is the same as in 1b below. Street tiles are grouped by place, where sightings that share a drive count as one place, so no stretch of road appears in both training and test. Five folds took about 4 h 25 min.
+
+**Mean ± standard deviation over the 5 test folds** (18,889 images; each is tested exactly once):
+
+| Test images | Kudzu | F1 | Average precision | ROC-AUC | Precision | Recall | Specificity |
+|---|---|---|---|---|---|---|---|
+| All | 2,320 | 0.889 ± 0.020 | 0.957 ± 0.022 | 0.990 ± 0.007 | 0.884 ± 0.046 | 0.898 ± 0.053 | 0.983 ± 0.008 |
+| iNaturalist | 2,000 | **0.922 ± 0.010** | **0.978 ± 0.006** | 0.985 ± 0.004 | 0.919 ± 0.031 | 0.926 ± 0.020 | 0.951 ± 0.020 |
+| **Street views near kudzu** | 320 | **0.692 ± 0.109** | **0.803 ± 0.127** | 0.978 ± 0.023 | 0.699 ± 0.126 | 0.743 ± 0.211 | 0.989 ± 0.007 |
+| Kudzu-free street tiles | 0 | n/a | n/a | n/a | n/a | n/a | 0.997 ± 0.003 |
+
+The threshold picked on validation was 0.64 ± 0.15 (0.80, 0.77, 0.48, 0.66, 0.50 for folds 0 to 4).
+
+**Street views near kudzu, by fold:**
+
+| Fold | Kudzu tiles | F1 | AP | Precision | Recall | False alarms | Threshold |
+|---|---|---|---|---|---|---|---|
+| 0 | 92 | 0.537 | 0.598 | 0.857 | 0.391 | 6 of 2,138 | 0.80 |
+| 1 | 45 | 0.655 | 0.830 | 0.554 | 0.800 | 29 of 1,994 | 0.77 |
+| 2 | 55 | 0.687 | 0.812 | 0.592 | 0.818 | 31 of 1,928 | 0.48 |
+| 3 | 40 | 0.759 | 0.825 | 0.769 | 0.750 | 9 of 1,940 | 0.66 |
+| 4 | 88 | 0.824 | 0.950 | 0.724 | 0.955 | 32 of 1,771 | 0.50 |
+
+**Pooled over folds**, with a 95% interval from resampling whole places (157 places, 1,000 resamples): F1 **0.702 [0.512, 0.835]**, AP 0.775 [0.588, 0.921]. That is 231 of 320 street kudzu tiles found and 107 of 9,771 other street tiles flagged. The earlier team run reports 226 found and 92 flagged on the same data, so this result reproduces it.
+
+How to read this:
+- **iNaturalist scores do not carry over to street views.** F1 drops from 0.92 to about 0.70. Street tiles show kudzu from tens of metres away, at low resolution, among trees, poles and road. iNaturalist photos are close-ups framed on the plant.
+- **The street score depends heavily on which places land in the test fold.** Fold F1 ranges from 0.54 to 0.82. The interval is wide because 21 places hold all 320 kudzu tiles, and two of them hold 175. Fold 0 found only 39% of its street kudzu, and fold 4 found 96%.
+- **Most of the street error is in the threshold.** ROC-AUC on street views is still 0.978: the model ranks street kudzu above most other street tiles. But one threshold is chosen per fold on a validation split whose kudzu are mostly iNaturalist photos, and it does not suit street tiles equally well in every fold. A threshold chosen on street validation tiles alone might help, but that was not tested.
+
+![Street views near kudzu: test precision-recall curve per fold](docs/results/street_near_pr_by_fold.png)
+
+![Training loss and validation AP per epoch, cross-validation with street kudzu](docs/results/street_training_curves.png)
+
+**Which plants and scenes are flagged as kudzu** (all folds together): kudzu itself 89.8%; English ivy and bur cucumber 9.0% each; blackberries 7.0%; Japanese honeysuckle and clover 6.5%; poison ivy 6.0%; wild grapes 5.7%; boxelder 5.5%; hog-peanut 4.7%; the rest 1–3.5%; street scenes 0.9% (120 of 13,269 tiles, both street sources together).
+
+## 1b. Cross-validation on a fresh download, without street kudzu
+
+Run before the team data was available, on the freshly downloaded iNaturalist photos and KartaView tiles. It has no street kudzu, so it measures only photos and roadside false alarms. Model comparison in section 2 uses its fold 0.
 
 ```
 python -m kudzu.classifier.crossval --out runs/cv_inat_street --folds 5 \
@@ -79,7 +130,7 @@ Validation AP sits near chance (about 0.28; 23% of validation images are kudzu) 
 
 ## 2. Model comparison on one split
 
-All four models use **fold 0's split**: 6,036 train, 1,006 validation and 1,756 test images, 400 of them kudzu. The fine-tuned row is fold 0 of the cross-validation above, so it was not trained a second time. The other three train on fixed feature vectors with the NumPy network in `kudzu/mlp/`.
+All four models use **fold 0's split**: 6,036 train, 1,006 validation and 1,756 test images, 400 of them kudzu. The fine-tuned row is fold 0 of the cross-validation in section 1b, so it was not trained a second time. This comparison has no street kudzu; it was not rerun on the team data. The other three train on fixed feature vectors with the NumPy network in `kudzu/mlp/`.
 
 ```
 python -m kudzu.mlp.features --manifest runs/cv_inat_street/fold0/splits.csv --out runs/compare/features/effnet.npz
@@ -148,23 +199,24 @@ Measured on AC power; a run on battery gave numbers within 5%. Results are saved
 ## Limitations
 
 - **No field footage.** Kudzu had died back for the season before any could be recorded, so nothing here has been through a walking camera.
-- **No street-level kudzu.** The street tiles in this report are all kudzu-free. They show that roadside scenes are rarely flagged (0.4%), but say nothing about whether the model *finds* kudzu seen from a road. The earlier team run that included hand-labeled street kudzu reports 226 of 320 street kudzu tiles found and 92 of 9,771 other street tiles flagged, about F1 0.71 on street tiles. That run's data is not in the repository and was not reproduced here. From the README: that score rests on 320 kudzu tiles from 21 places, two of which hold 175. Cells with under half kudzu were left out. The labels have had no independent check.
-- **Photo classification, not detection.** The scores are per iNaturalist photo, mostly close-ups that a person framed on the plant. The detector scores tiles of wider scenes. How well these numbers carry over to tiles has not been measured.
+- **The street-kudzu score rests on little data.** 320 kudzu tiles from 21 places, two of which hold 175, so the fold-to-fold spread is large (F1 0.54 to 0.82) and the 95% interval is wide ([0.51, 0.84]). Cells where kudzu covered less than half were left out, so it is a score on clear-cut tiles. The labels were made by one teammate and have had no independent check. Street tiles are grouped by shared drive, not by distance; the README notes eight pairs of sightings under 300 m apart in different groups, none with kudzu on both sides.
+- **The street-kudzu data is not in the repository.** The labels and the KartaView part of the photos can only come from the teammate's copy, so section 1 can be rerun only with that copy.
+- **Tile classification, not detection.** The scores are per photo or per tile. How well the merged boxes in a full frame match where kudzu is has not been measured. The street-view tiles in section 1 are the closest thing to what the detector sees.
 - **Calibration** was checked only by an earlier run, on whole iNaturalist test photos (expected calibration error 0.035). The percentage on a box comes from a tile, where it has not been checked.
 - **The comparison is one split.** The fine-tuned model's spread across folds is small (F1 ± 0.013), and the gaps between models are much larger than that. But the three NumPy models were not cross-validated or tuned.
 - **One training run per fold**, one seed. The fold-to-fold spread includes the effect of random initialization only once per fold.
-- **Different photos from earlier runs.** This iNaturalist download is not the earlier team's. Earlier commits report AP 0.966 ± 0.007 and F1 0.900 ± 0.007 for 5-fold cross-validation on iNaturalist alone. That is close to this report, but on different data.
+- **Two copies of the data.** Sections 1b and 2 use a fresh download in which about half the iNaturalist photos differ from the team copy used in section 1. Earlier commits report AP 0.966 ± 0.007 and F1 0.900 ± 0.007 for 5-fold cross-validation on the team's iNaturalist photos alone, close to both runs here.
 - **Speed is on an M2 Pro**, not a Raspberry Pi or drone computer. A Pi's CPU is several times slower, and that has not been measured. MobileNetV3 was timed but not trained, so its accuracy on kudzu is unknown.
-- **The demo model (`runs/street/best.pt`) is not one of the cross-validated models.** It was trained on everything, including street kudzu, so it has no test score of its own. It was used here only for the ONNX export and speed test.
+- **The demo model (`runs/street/best.pt`) is not one of the cross-validated models.** It was trained by a teammate on all the team data, including street kudzu, so it has no test score of its own; section 1 is its best estimate. It was used here only for the ONNX export and speed test.
 - **The YOLO path** has still not been run.
 
 ## Files
 
 New in this branch:
-- `kudzu/classifier/summarize.py`: cross-validation summary (per source, pooled, group bootstrap, training curves) and the model comparison table and plots.
+- `kudzu/classifier/summarize.py`: cross-validation summary (per source, pooled, group bootstrap, training curves, per-fold PR curves) and the model comparison table and plots.
 - `kudzu/detection/export_onnx.py`: ONNX export, PyTorch check and CPU benchmark.
 - `tests/test_summarize.py`, `tests/test_export_onnx.py`.
 - `docs/results/`: the plots and benchmark files in this report.
 - `requirements.txt`: adds `onnx`, `onnxruntime` and `onnxscript`.
 
-Not in git, because they are large or rebuildable: `data/`, `runs/` (models, splits, predictions and the full per-fold outputs), `*.onnx`.
+Not in git, because they are large or not ours to publish: `data/` (including the team copy in `data/team/`), `runs/` (models, splits, predictions and the full per-fold outputs), `*.onnx`.
