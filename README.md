@@ -4,6 +4,24 @@ Point a camera at vegetation and get red boxes around kudzu, each with a confide
 
 The original single-script classifier is in `legacy/`, and `legacy/NOTES.md` explains what changed and why.
 
+## Quick start
+
+To see the demo, with nothing to download by hand and no GPU needed:
+
+```
+git clone https://github.com/lorranamonette/binary-weed-classifier.git
+cd binary-weed-classifier
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python -m kudzu.download
+python -m kudzu.demo.server --weights runs/street/best.pt --panos data/panos
+```
+
+Then open `http://127.0.0.1:8000/`. `kudzu.download` fetches the trained model and six panoramas (29 MB) from this repository's releases.
+
+To train or cross-validate, also run `python -m kudzu.download data`. It fetches the training data (1.4 GB): the iNaturalist photos, both sets of street tiles and the street labels. The commands in sections 2 and 6 then work as written, and section 1 can be skipped.
+
 ## How it works
 
 The current detector is a **tile classifier**. Each frame is cut into a grid of square tiles, and a fine-tuned CNN scores every tile as kudzu or not. Tiles that pass the threshold become red boxes, and touching tiles merge into one box. Kudzu grows as a blanket rather than as separate objects, so one box per patch is the honest output.
@@ -23,6 +41,7 @@ camera / video / photos ──> sources ──> detectors ──> red boxes (inf
 configs/default.yaml     every setting in one place; copy per experiment
 kudzu/
   config.py              load the YAML config and command-line overrides
+  download.py            fetch the trained model, the demo panoramas and the training data from the releases
   data/
     fetch_inat.py        download kudzu + look-alike photos from iNaturalist
     fetch_street.py      download street photos from places without kudzu, as "other" tiles
@@ -162,9 +181,7 @@ python -m kudzu.demo.fetch_panos --out data/panos --source mapillary --avoid dat
 python -m kudzu.demo.server --weights runs/street/best.pt --panos data/panos
 ```
 
-To run the demo from a fresh clone without downloading or training anything, download `kudzu-demo-files.zip` from the [demo-files-v1 release](https://github.com/lorranamonette/binary-weed-classifier/releases/tag/demo-files-v1) and unzip it into the repository folder. It adds the trained model at `runs/street/best.pt` and six panoramas with their `locations.json` in `data/panos/`; neither is in git.
-
-Then run the last command above and open `http://127.0.0.1:8000/`. With no NVIDIA GPU the detector runs on the CPU, so boxes take longer to appear.
+To skip the downloading and training, `python -m kudzu.download` puts the trained model at `runs/street/best.pt` and six panoramas with their `locations.json` in `data/panos/`; only the last command above is needed after that. With no NVIDIA GPU the detector runs on the CPU.
 
 `fetch_panos` downloads a summer 360 panorama near each kudzu sighting, then (with `--weights`) keeps the ones where the detector boxes the most. `--avoid` leaves out any panorama on a drive the training photos came from or within 500 m of one of their sightings, so the demo shows only places the model has never seen. KartaView has almost no panoramas near kudzu; Mapillary has many more. `data/panos/locations.json` lists the scenes; an ordinary photo works too if its entry gives the angles it covers (`"haov": 80, "vaov": 45`).
 
@@ -189,5 +206,5 @@ Ultralytics is AGPL-3.0, which is fine for a class project.
 - The street-level score rests on little data: 320 kudzu tiles from 21 places, and two places hold 175 of them. Cells where kudzu covered less than half were left out, so it is a score on clear-cut tiles.
 - The street tile labels have had two passes and no independent check.
 - Street tiles are grouped by shared drive, not by distance. Eight pairs of sightings less than 300 m apart are in different groups; none has kudzu on both sides.
-- The KartaView photos in `data/street_kudzu/photos` were downloaded with a one-off script that is not in this repo, so only the Mapillary part of that folder can be rebuilt from here.
+- The KartaView photos in `data/street_kudzu/photos` were downloaded with a one-off script that is not in this repo. They are in the training data release, but only the Mapillary part of that folder can be downloaded again from the source.
 - Calibration was checked on whole iNaturalist test photos only (expected calibration error 0.035). The percentage on a box comes from a tile of a wider scene, where the score has not been checked.
