@@ -146,29 +146,46 @@ def plot_source_pr(cv_dir, out, positive="kudzu"):
         plt.close(fig)
 
 
-def load_run(run, positive="kudzu"):
-    """(truth, kudzu score, threshold) for a run's test set."""
+def load_run(run, positive="kudzu", splits=None):
+    """(truth, kudzu score, threshold, source per row or None) for a run's test set.
+
+    A kudzu.mlp run's predictions carry no source, so it is recovered from the
+    splits.csv its features were made from (--splits): the feature file keeps
+    that file's row order, so its test rows are the predictions in order.
+    """
     run = Path(run)
     if (run / "test" / "predictions.csv").exists():  # kudzu.classifier.train
         p = pd.read_csv(run / "test" / "predictions.csv", keep_default_na=False)
         threshold = json.loads((run / "test" / "metrics.json").read_text())["overall"]["threshold"]
-        return (p["label"] == positive).to_numpy(), p["score"].to_numpy(float), threshold
+        return (p["label"] == positive).to_numpy(), p["score"].to_numpy(float), threshold, p["source"].to_numpy(str)
     p = pd.read_csv(run / "predictions.csv")  # kudzu.mlp: label + one probability column per class
     threshold = json.loads((run / "metrics.json").read_text())["threshold"]
-    return (p["label"] == positive).to_numpy(), p[positive].to_numpy(float), threshold
+    source = None
+    if splits is not None:
+        test = pd.read_csv(splits, keep_default_na=False)
+        test = test[test["split"] == "test"]
+        if len(test) != len(p) or not (test["label"].to_numpy() == p["label"].to_numpy()).all():
+            raise SystemExit(f"{run}: test rows do not line up with {splits}; were the features made from it?")
+        source = test["source"].to_numpy(str)
+    return (p["label"] == positive).to_numpy(), p[positive].to_numpy(float), threshold, source
 
 
-def compare_runs(runs):
-    rows, curves = [], {}
+def compare_runs(runs, splits=None):
+    """Overall table, per-source table (empty when sources are unknown), and the curves to plot."""
+    rows, by_source, curves = [], [], {}
     for name, run in runs:
-        y, s, t = load_run(run)
+        y, s, t, source = load_run(run, splits=splits)
         rows.append({"model": name, **binary_metrics(y, s, t)})
-        curves[name] = (y, s, t)
+        curves[name] = (y, s, t, source)
+        if splits is not None and source is not None:
+            for src in sorted(set(source) - {""}):
+                m = source == src
+                by_source.append({"model": name, "source": src, **binary_metrics(y[m], s[m], t)})
     table = pd.DataFrame(rows).set_index("model")
     sizes = table["n"].unique()
     if len(sizes) > 1:
         print(f"warning: runs were tested on different numbers of images {sorted(sizes)}; not the same split")
-    return table, curves
+    return table, pd.DataFrame(by_source), curves
 
 
 def plot_compare(curves, out):
@@ -177,19 +194,27 @@ def plot_compare(curves, out):
     import matplotlib.pyplot as plt
     from sklearn.metrics import precision_recall_curve
 
-    fig, ax = plt.subplots(figsize=(6, 5))
-    for name, (y, s, t) in curves.items():
-        precision, recall, _ = precision_recall_curve(y, s)
-        ax.plot(recall, precision, label=f"{name} (AP {average_precision_score(y, s):.3f})")
-    ax.axhline(next(iter(curves.values()))[0].mean(), color="gray", linestyle=":", label="always say kudzu")
-    ax.set(xlabel="recall", ylabel="precision", xlim=(0, 1), ylim=(0, 1.02), title="Test precision-recall, kudzu vs not")
-    ax.legend(loc="lower left")
-    fig.tight_layout()
-    fig.savefig(out / "pr_curves.png", dpi=150)
-    plt.close(fig)
+    sources = [None]
+    if all(c[3] is not None for c in curves.values()):
+        sources += sorted({src for c in curves.values() for src, yy in zip(c[3], c[0]) if yy and src})
+    for source in sources:
+        fig, ax = plt.subplots(figsize=(6, 5))
+        for name, (y, s, t, src) in curves.items():
+            if source is not None:
+                y, s = y[src == source], s[src == source]
+            precision, recall, _ = precision_recall_curve(y, s)
+            ax.plot(recall, precision, label=f"{name} (AP {average_precision_score(y, s):.3f})")
+            base = y.mean()
+        ax.axhline(base, color="gray", linestyle=":", label="always say kudzu")
+        where = "" if source is None else f", {source} only"
+        ax.set(xlabel="recall", ylabel="precision", xlim=(0, 1), ylim=(0, 1.02), title=f"Test precision-recall{where}")
+        ax.legend(loc="lower left" if source is None else "upper right")
+        fig.tight_layout()
+        fig.savefig(out / ("pr_curves.png" if source is None else f"pr_curves_{source}.png"), dpi=150)
+        plt.close(fig)
 
     fig, axes = plt.subplots(1, len(curves), figsize=(3.2 * len(curves), 3.4), squeeze=False)
-    for ax, (name, (y, s, t)) in zip(axes[0], curves.items()):
+    for ax, (name, (y, s, t, _)) in zip(axes[0], curves.items()):
         pred = s >= t
         counts = np.array([[(~y & ~pred).sum(), (~y & pred).sum()], [(y & ~pred).sum(), (y & pred).sum()]])
         rates = counts / np.maximum(counts.sum(1, keepdims=True), 1)
@@ -213,6 +238,7 @@ def main():
     cmp = sub.add_parser("compare")
     cmp.add_argument("runs", nargs="+", metavar="NAME=RUN_DIR")
     cmp.add_argument("--out", default="runs/compare")
+    cmp.add_argument("--splits", help="splits.csv the kudzu.mlp features were made from; adds a per-source table")
     args = parser.parse_args()
 
     if args.command == "cv":
@@ -231,10 +257,14 @@ def main():
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         runs = [item.split("=", 1) if "=" in item else (Path(item).name, item) for item in args.runs]
-        table, curves = compare_runs(runs)
+        table, by_source, curves = compare_runs(runs, args.splits)
         table.to_csv(out / "compare.csv")
         plot_compare(curves, out)
-        print(table[["n", "positives", "accuracy", "f1", "average_precision", "roc_auc", "threshold"]].round(4).to_string())
+        cols = ["n", "positives", "accuracy", "f1", "average_precision", "roc_auc", "threshold"]
+        print(table[cols].round(4).to_string())
+        if len(by_source):
+            by_source.to_csv(out / "compare_by_source.csv", index=False)
+            print("\nby source:\n", by_source.set_index(["source", "model"])[cols].round(4).to_string())
 
 
 if __name__ == "__main__":

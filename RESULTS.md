@@ -11,7 +11,7 @@ Run on 2026-12-01 and 2026-12-02 on an Apple M2 Pro (16 GB), training on the GPU
 | Kudzu in iNaturalist photos, 5-fold cross-validation (fine-tuned EfficientNet-B0) | **F1 0.922 ± 0.010**, **average precision 0.978 ± 0.006** (mean ± std over folds) |
 | **Kudzu in street views, same cross-validation** | **F1 0.69 ± 0.11**, **average precision 0.80 ± 0.13**. Pooled over folds: F1 0.70, 95% interval [0.51, 0.84] |
 | Kudzu-free street tiles wrongly flagged as kudzu | 13 of 3,498 (0.4%) |
-| Fine-tuning vs. the best frozen-feature model, same test split | F1 0.910 vs. 0.834, AP 0.967 vs. 0.923 |
+| Fine-tuning vs. the best frozen-feature model, same test split | Photos: F1 0.910 vs. 0.834. Street kudzu: AP 0.60 vs. 0.51 |
 | Full detector on a 1280×720 frame, ONNX Runtime on the M2 Pro CPU | **5.5 frames/s** (EfficientNet-B0), **9.1 frames/s** (MobileNetV3, speed only, untrained) |
 
 The main finding: **the classifier recognizes kudzu in plant photos well, but finding it in a street view is much harder.** The street score is also far less certain, because it rests on 320 kudzu tiles from 21 places.
@@ -65,7 +65,21 @@ The threshold picked on validation was 0.64 ± 0.15 (0.80, 0.77, 0.48, 0.66, 0.5
 How to read this:
 - **iNaturalist scores do not carry over to street views.** F1 drops from 0.92 to about 0.70. Street tiles show kudzu from tens of metres away, at low resolution, among trees, poles and road. iNaturalist photos are close-ups framed on the plant.
 - **The street score depends heavily on which places land in the test fold.** Fold F1 ranges from 0.54 to 0.82. The interval is wide because 21 places hold all 320 kudzu tiles, and two of them hold 175. Fold 0 found only 39% of its street kudzu, and fold 4 found 96%.
-- **Most of the street error is in the threshold.** ROC-AUC on street views is still 0.978: the model ranks street kudzu above most other street tiles. But one threshold is chosen per fold on a validation split whose kudzu are mostly iNaturalist photos, and it does not suit street tiles equally well in every fold. A threshold chosen on street validation tiles alone might help, but that was not tested.
+- **The model ranks street tiles better than its F1 suggests.** ROC-AUC on street views is 0.978. One threshold is chosen per fold on a validation split whose kudzu are mostly iNaturalist photos, and it does not suit street tiles equally well in every fold. A separate street threshold made things worse, though (below).
+
+**Tried and rejected: a separate threshold for street tiles.** Each fold's saved model scored its validation street tiles, and a threshold was picked on them alone (max F1) and applied to that fold's test street tiles. No retraining, and the test tiles were not used to choose it.
+
+```
+python -m kudzu.classifier.source_threshold runs/cv_street --source street-near
+```
+
+| Street views near kudzu | Original threshold | Street-only threshold |
+|---|---|---|
+| F1, mean ± std over folds | **0.692 ± 0.109** | 0.560 ± 0.148 |
+| Pooled: found / false alarms / F1 | **231 / 107 / 0.702** | 238 / 270 / 0.575 |
+| Threshold per fold | 0.80, 0.77, 0.48, 0.66, 0.50 | 0.94, 0.32, 0.05, 0.28, 0.26 |
+
+It found 7 more kudzu tiles but raised 163 more false alarms. Each fold's validation street kudzu come from only one or two places (folds 1 to 4 share the same 88-tile place), so the street threshold fits that place rather than street views in general. Fixing the street score needs more labeled places, not a different threshold.
 
 ![Street views near kudzu: test precision-recall curve per fold](docs/results/street_near_pr_by_fold.png)
 
@@ -130,7 +144,7 @@ Validation AP sits near chance (about 0.28; 23% of validation images are kudzu) 
 
 ## 2. Model comparison on one split
 
-All four models use **fold 0's split**: 6,036 train, 1,006 validation and 1,756 test images, 400 of them kudzu. The fine-tuned row is fold 0 of the cross-validation in section 1b, so it was not trained a second time. This comparison has no street kudzu; it was not rerun on the team data. The other three train on fixed feature vectors with the NumPy network in `kudzu/mlp/`.
+All four models use **fold 0's split**: 6,036 train, 1,006 validation and 1,756 test images, 400 of them kudzu. The fine-tuned row is fold 0 of the cross-validation in section 1b, so it was not trained a second time. This split has no street kudzu; section 2b repeats the comparison on a split that does. The other three train on fixed feature vectors with the NumPy network in `kudzu/mlp/`.
 
 ```
 python -m kudzu.mlp.features --manifest runs/cv_inat_street/fold0/splits.csv --out runs/compare/features/effnet.npz
@@ -173,6 +187,42 @@ What this shows:
 
 ![First two principal components of the frozen EfficientNet features](docs/results/pca_effnet_features.png)
 
+### 2b. The same comparison with street kudzu
+
+The same four models on **fold 0 of the cross-validation in section 1**: 12,954 train, 2,157 validation and 3,778 test images. The test set has 464 kudzu, 92 of them street tiles. The fine-tuned row is that fold's model. The NumPy models use the same settings as above.
+
+```
+python -m kudzu.mlp.features --manifest runs/cv_street/fold0/splits.csv --out runs/compare_street/features/effnet.npz
+python -m kudzu.mlp.features --manifest runs/cv_street/fold0/splits.csv --out runs/compare_street/features/pixels32.npz --pixels 32
+python -m kudzu.mlp.numpy_mlp --features runs/compare_street/features/effnet.npz   --hidden 256 --out runs/compare_street/mlp_numpy
+python -m kudzu.mlp.numpy_mlp --features runs/compare_street/features/effnet.npz   --hidden 0   --out runs/compare_street/softmax_numpy
+python -m kudzu.mlp.torch_mlp --features runs/compare_street/features/effnet.npz   --hidden 256 --out runs/compare_street/mlp_torch
+python -m kudzu.mlp.numpy_mlp --features runs/compare_street/features/pixels32.npz --hidden 256 --out runs/compare_street/mlp_pixels
+python -m kudzu.classifier.summarize compare pixels-MLP=runs/compare_street/mlp_pixels softmax-regression=runs/compare_street/softmax_numpy \
+    NumPy-MLP=runs/compare_street/mlp_numpy fine-tuned-EfficientNet=runs/cv_street/fold0 \
+    --splits runs/cv_street/fold0/splits.csv --out runs/compare_street
+```
+
+`--splits` recovers which source each NumPy test prediction came from, so each model is also scored per source.
+
+| Model | All: F1 | All: AP | iNaturalist: F1 | iNaturalist: AP | **Street kudzu: F1** | **Street kudzu: AP** | Street: precision / recall |
+|---|---|---|---|---|---|---|---|
+| Raw pixels + NumPy MLP | 0.502 | 0.435 | 0.570 | 0.510 | 0.110 | 0.103 | 0.15 / 0.09 |
+| Softmax regression on frozen features | 0.767 | 0.859 | 0.826 | 0.922 | 0.441 | 0.512 | 0.60 / 0.35 |
+| MLP on frozen features | 0.764 | 0.844 | 0.827 | 0.910 | 0.351 | 0.511 | 0.91 / 0.22 |
+| **Fine-tuned EfficientNet-B0** | **0.863** | **0.921** | **0.922** | **0.973** | **0.537** | **0.598** | 0.86 / 0.39 |
+
+"Street kudzu" is the street views near kudzu sightings: 2,230 test tiles, 92 of them kudzu, so always saying "kudzu" would score AP 0.041. Every model flagged at most 13 of the 516 kudzu-free street tiles.
+
+- **The ranking is the same with street kudzu included.** Fine-tuning is ahead on every source, and the gap is about as large on street tiles (AP 0.60 vs. 0.51) as on photos (0.97 vs. 0.92).
+- **Raw pixels fail on street tiles.** AP 0.10, against a chance level of 0.04.
+- **Every model does much worse on street tiles than on photos.** The gap between photos and street views is not specific to the fine-tuned network.
+- **This is fold 0, the hardest street fold** in section 1: fine-tuned street F1 0.54 here vs. 0.69 averaged over folds. The baselines were not run on the other folds.
+
+NumPy vs. PyTorch on this split: all metrics agree to within 2×10⁻¹⁵. Gradient checks: largest relative error 7.5×10⁻⁷.
+
+![Precision-recall on street views near kudzu, four models](docs/results/street_compare_pr_street_near.png)
+
 ## 3. Speed on a laptop CPU (ONNX)
 
 ```
@@ -203,7 +253,7 @@ Measured on AC power; a run on battery gave numbers within 5%. Results are saved
 - **The street-kudzu data is not in the repository.** The labels and the KartaView part of the photos can only come from the teammate's copy, so section 1 can be rerun only with that copy.
 - **Tile classification, not detection.** The scores are per photo or per tile. How well the merged boxes in a full frame match where kudzu is has not been measured. The street-view tiles in section 1 are the closest thing to what the detector sees.
 - **Calibration** was checked only by an earlier run, on whole iNaturalist test photos (expected calibration error 0.035). The percentage on a box comes from a tile, where it has not been checked.
-- **The comparison is one split.** The fine-tuned model's spread across folds is small (F1 ± 0.013), and the gaps between models are much larger than that. But the three NumPy models were not cross-validated or tuned.
+- **Each comparison is one split.** On photos, the gaps between models are much larger than the fine-tuned model's spread across folds (F1 ± 0.013). On street tiles, 2b uses the hardest fold and the spread across folds is large (± 0.11), so its street numbers show the ranking, not typical values. The three NumPy models were not cross-validated or tuned.
 - **One training run per fold**, one seed. The fold-to-fold spread includes the effect of random initialization only once per fold.
 - **Two copies of the data.** Sections 1b and 2 use a fresh download in which about half the iNaturalist photos differ from the team copy used in section 1. Earlier commits report AP 0.966 ± 0.007 and F1 0.900 ± 0.007 for 5-fold cross-validation on the team's iNaturalist photos alone, close to both runs here.
 - **Speed is on an M2 Pro**, not a Raspberry Pi or drone computer. A Pi's CPU is several times slower, and that has not been measured. MobileNetV3 was timed but not trained, so its accuracy on kudzu is unknown.
@@ -213,8 +263,9 @@ Measured on AC power; a run on battery gave numbers within 5%. Results are saved
 ## Files
 
 New in this branch:
-- `kudzu/classifier/summarize.py`: cross-validation summary (per source, pooled, group bootstrap, training curves, per-fold PR curves) and the model comparison table and plots.
+- `kudzu/classifier/summarize.py`: cross-validation summary (per source, pooled, group bootstrap, training curves, per-fold PR curves) and the model comparison table and plots, overall and per source.
 - `kudzu/detection/export_onnx.py`: ONNX export, PyTorch check and CPU benchmark.
+- `kudzu/classifier/source_threshold.py`: re-pick the threshold for one source of a finished cross-validation, on its validation rows.
 - `tests/test_summarize.py`, `tests/test_export_onnx.py`.
 - `docs/results/`: the plots and benchmark files in this report.
 - `requirements.txt`: adds `onnx`, `onnxruntime` and `onnxscript`.

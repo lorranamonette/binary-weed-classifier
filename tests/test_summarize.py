@@ -49,6 +49,23 @@ def test_compare_reads_both_run_formats(tmp_path):
     pd.DataFrame({"label": ["kudzu", "other", "lookalike"], "kudzu": [0.4, 0.5, 0.1],
                   "lookalike": [0.3, 0.2, 0.8], "other": [0.3, 0.3, 0.1]}).to_csv(mlp / "predictions.csv", index=False)
     (mlp / "metrics.json").write_text(json.dumps({"threshold": 0.45}))
-    table, _ = compare_runs([("tuned", tmp_path / "tuned"), ("mlp", mlp)])
+    table, _, _ = compare_runs([("tuned", tmp_path / "tuned"), ("mlp", mlp)])
     assert table.loc["tuned", "f1"] == 1.0 and table.loc["tuned", "threshold"] == 0.7
     assert table.loc["mlp", "precision"] == 0.0 and table.loc["mlp", "accuracy"] == 1 / 3
+
+
+def test_compare_by_source_lines_up_mlp_rows_with_splits(tmp_path):
+    write_fold(tmp_path / "tuned", [("kudzu", "inat", "a", 0.9), ("other", "street-near", "b", 0.2),
+                                    ("kudzu", "street-near", "b", 0.8)], threshold=0.5)
+    pd.DataFrame({"path": ["t1", "x", "t2", "t3"], "label": ["kudzu", "other", "other", "kudzu"],
+                  "source": ["inat", "inat", "street-near", "street-near"], "split": ["test", "train", "test", "test"]}
+                 ).to_csv(tmp_path / "splits.csv", index=False)
+    mlp = tmp_path / "mlp"
+    mlp.mkdir()
+    pd.DataFrame({"label": ["kudzu", "other", "kudzu"], "kudzu": [0.9, 0.6, 0.3],
+                  "lookalike": [0.05, 0.2, 0.3], "other": [0.05, 0.2, 0.4]}).to_csv(mlp / "predictions.csv", index=False)
+    (mlp / "metrics.json").write_text(json.dumps({"threshold": 0.5}))
+    _, by_source, _ = compare_runs([("tuned", tmp_path / "tuned"), ("mlp", mlp)], tmp_path / "splits.csv")
+    street = by_source[(by_source.model == "mlp") & (by_source.source == "street-near")].iloc[0]
+    assert street["n"] == 2 and street["recall"] == 0.0 and street["specificity"] == 0.0
+    assert by_source[(by_source.model == "tuned") & (by_source.source == "street-near")].iloc[0]["f1"] == 1.0
