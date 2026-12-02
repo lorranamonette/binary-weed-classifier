@@ -66,11 +66,16 @@ kudzu/
     server.py            local web page: look around a panorama, boxes appear on the view
     fetch_panos.py       download 360 panoramas taken near kudzu sightings
     static/              the page, and the Pannellum viewer it uses
+  mlp/
+    features.py          save each photo as a feature vector (frozen backbone, or raw pixels)
+    numpy_mlp.py         MLP / softmax regression in NumPy with hand-written backprop
+    torch_mlp.py         the same network in PyTorch, to check the NumPy one against
+    plots.py             loss curves, confusion matrices, run comparison, PCA of the features
 tests/                   unit tests + an end-to-end smoke test on synthetic images
 legacy/                  the original script and its output
 ```
 
-Each folder depends only on the ones above it: `detection` uses `classifier`, which uses `data`.
+Each folder depends only on the ones above it: `detection` uses `classifier`, which uses `data`. `mlp/numpy_mlp.py` imports nothing from the rest of the package and never imports PyTorch.
 
 ## Setup (Windows)
 
@@ -184,6 +189,24 @@ python -m kudzu.demo.server --weights runs/street/best.pt --panos data/panos
 To skip the downloading and training, `python -m kudzu.download` puts the trained model at `runs/street/best.pt` and six panoramas with their `locations.json` in `data/panos/`; only the last command above is needed after that. With no NVIDIA GPU the detector runs on the CPU.
 
 `fetch_panos` downloads a summer 360 panorama near each kudzu sighting, then (with `--weights`) keeps the ones where the detector boxes the most. `--avoid` leaves out any panorama on a drive the training photos came from or within 500 m of one of their sightings, so the demo shows only places the model has never seen. KartaView has almost no panoramas near kudzu; Mapillary has many more. `data/panos/locations.json` lists the scenes; an ordinary photo works too if its entry gives the angles it covers (`"haov": 80, "vaov": 45`).
+
+## Hand-built classifier (NumPy baseline)
+
+This is not the detector's model. It is the baseline the fine-tuned network is compared against in [RESULTS.md](RESULTS.md) (section 2): raw pixels, softmax regression and an MLP on frozen features, on the same split as a fine-tuned run.
+
+A one-hidden-layer network written in NumPy, with hand-derived backprop and a numerical gradient check. It trains on fixed feature vectors, not pixels: the frozen pretrained backbone turns each photo into 1,280 numbers once, and the NumPy code does everything after that.
+
+```
+python -m kudzu.mlp.features --manifest runs/baseline/splits.csv --out data/features/effnet.npz
+python -m kudzu.mlp.features --manifest runs/baseline/splits.csv --out data/features/pixels32.npz --pixels 32
+python -m kudzu.mlp.numpy_mlp --features data/features/effnet.npz --hidden 256 --out runs/mlp_numpy
+python -m kudzu.mlp.numpy_mlp --features data/features/effnet.npz --hidden 0 --out runs/softmax_numpy
+python -m kudzu.mlp.torch_mlp --features data/features/effnet.npz --hidden 256 --out runs/mlp_torch
+python -m kudzu.mlp.numpy_mlp --features data/features/pixels32.npz --hidden 256 --out runs/mlp_pixels
+python -m kudzu.mlp.plots runs/mlp_numpy runs/softmax_numpy runs/mlp_pixels --features data/features/effnet.npz --out runs/plots
+```
+
+Using a run's `splits.csv` as the manifest gives the same train/val/test split as the fine-tuned model, so the numbers are comparable. `--hidden 0` is plain softmax regression. `torch_mlp` uses the same initial weights and batch order, so its numbers should match `numpy_mlp` to several decimals.
 
 ## Switching to YOLO later
 
