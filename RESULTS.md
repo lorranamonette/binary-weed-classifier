@@ -250,12 +250,48 @@ python -m kudzu.detection.export_onnx --backbone mobilenetv3_large_100 --out run
 
 Measured on AC power; a run on battery gave numbers within 5%. Results are saved in `docs/results/*.bench.json`. PyTorch on the same CPU managed only about 6 tiles/s (EfficientNet) and 11 tiles/s (MobileNet) regardless of thread count. This PyTorch build has no oneDNN CPU backend on macOS, so **that is not a fair baseline**, and this report makes no "ONNX is N× faster" claim.
 
+## 4. The panorama demo, checked without a browser
+
+```
+python -m kudzu.demo.snapshots --weights runs/street/best.pt --panos data/panos --out runs/demo_snapshots
+```
+
+This runs the demo's detector, the `demo-files-v1` model, on the opening view of each of the six demo panoramas. Each view is 1280×720 with a 100° field of view, facing where the demo page starts. It is a sanity check that the demo works, **not a measurement**. Nobody has marked where the kudzu is in these scenes, so no box can be scored right or wrong. Also, `fetch_panos` keeps the panoramas where the detector boxes the most, so these scenes were picked in the detector's favor.
+
+| Panorama | Boxes | Top score | Time |
+|---|---|---|---|
+| Martin Luther King Jr Blvd, Chapel Hill, NC | 1 | 1.00 | 659 ms (first call, warm-up) |
+| Downtown, Raleigh, NC | 1 | 0.98 | 97 ms |
+| Nantou, Taiwan | 1 | 1.00 | 89 ms |
+| Tokyo International Airport, Japan | 1 | 0.94 | 87 ms |
+| Main Street Center, Fairfax, VA | 0 | n/a | 84 ms |
+| US-19 N, Roswell, GA | 0 | n/a | 89 ms |
+
+Times are the full detector on the M2 Pro with PyTorch on the GPU (MPS), so they are not comparable to the CPU timings in section 3. The demo server gave the same box counts when it was sent the same views as JPEGs. The scores differed by a few points because of the JPEG compression.
+
+| Chapel Hill: vines over a utility pole | Raleigh: a dense vine patch |
+|---|---|
+| ![Detector box over a vine-covered utility pole, Chapel Hill](docs/results/demo_chapel_hill.jpg) | ![Detector box over a dense vine patch, Raleigh](docs/results/demo_raleigh.jpg) |
+
+Both look like the vine-draped growth kudzu forms, but neither has been checked on the ground.
+
+![Detector box over ivy-like ground cover and dry grass, Tokyo airport](docs/results/demo_tokyo.jpg)
+
+**A likely false alarm.** At Tokyo airport, the box covers a strip of ivy-like ground cover and dry grass, at 94%. Ivy is one of the plants the model most often mistakes for kudzu in section 1 (English ivy: 9% of its photos flagged). A single tile that is mostly glossy, lobed leaves is enough for a box.
+
+The two panoramas without boxes may still show kudzu in a direction the opening view does not face.
+
+Panorama credits, all from Mapillary under CC BY-SA 4.0. The three annotated views above are adapted from them and are shared under the same license:
+- Chapel Hill: _jcaruso, 2019-09-01, https://www.mapillary.com/app/?pKey=320934142952791
+- Raleigh: _jcaruso, 2019-07-04, https://www.mapillary.com/app/?pKey=1234550800333071
+- Tokyo: mura, 2018-08-18, https://www.mapillary.com/app/?pKey=117299227072865
+
 ## Limitations
 
 - **No field footage.** Kudzu had died back for the season before any could be recorded, so nothing here has been through a walking camera.
 - **The street-kudzu score rests on little data.** 320 kudzu tiles from 21 places, two of which hold 175, so the fold-to-fold spread is large (F1 0.54 to 0.82) and the 95% interval is wide ([0.51, 0.84]). Cells where kudzu covered less than half were left out, so it is a score on clear-cut tiles. The labels have had two passes and no independent check. Street tiles are grouped by shared drive, not by distance; the README notes eight pairs of sightings under 300 m apart in different groups, none with kudzu on both sides.
 - **The street-kudzu data is not in the repository.** The labels and the KartaView part of the photos can only come from the teammate's copy, so section 1 can be rerun only with that copy.
-- **Tile classification, not detection.** The scores are per photo or per tile. How well the merged boxes in a full frame match where kudzu is has not been measured. The street-view tiles in section 1 are the closest thing to what the detector sees.
+- **Tile classification, not detection.** The scores are per photo or per tile. How well the merged boxes in a full frame match where kudzu is has not been measured; section 4 only shows examples, including a likely false alarm. The street-view tiles in section 1 are the closest thing to what the detector sees.
 - **Calibration** was checked only by an earlier run, on whole iNaturalist test photos (expected calibration error 0.035). The percentage on a box comes from a tile, where it has not been checked.
 - **Each comparison is one split.** On photos, the gaps between models are much larger than the fine-tuned model's spread across folds (F1 ± 0.013). On street tiles, 2b uses the hardest fold and the spread across folds is large (± 0.11), so its street numbers show the ranking, not typical values. The three NumPy models were not cross-validated or tuned.
 - **One training run per fold**, one seed. The fold-to-fold spread includes the effect of random initialization only once per fold.
@@ -270,7 +306,8 @@ New in this branch:
 - `kudzu/classifier/summarize.py`: cross-validation summary (per source, pooled, group bootstrap, training curves, per-fold PR curves) and the model comparison table and plots, overall and per source.
 - `kudzu/detection/export_onnx.py`: ONNX export, PyTorch check and CPU benchmark.
 - `kudzu/classifier/source_threshold.py`: re-pick the threshold for one source of a finished cross-validation, on its validation rows.
-- `tests/test_summarize.py`, `tests/test_export_onnx.py`.
+- `kudzu/demo/snapshots.py`: run the demo's detector on the opening view of every panorama and save the annotated views.
+- `tests/test_summarize.py`, `tests/test_export_onnx.py`, `tests/test_snapshots.py`.
 - `docs/results/`: the plots and benchmark files in this report.
 - `requirements.txt`: adds `onnx`, `onnxruntime` and `onnxscript`.
 
