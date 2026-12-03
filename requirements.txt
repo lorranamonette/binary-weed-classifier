@@ -13,3 +13,7 @@ matplotlib
 pyyaml
 requests
 pytest
+# ONNX export and CPU benchmark (kudzu.detection.export_onnx)
+onnx
+onnxruntime
+onnxscript

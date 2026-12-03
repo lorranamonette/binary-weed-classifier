@@ -1,0 +1,52 @@
+{
+  "backbone": "efficientnet_b0",
+  "untrained_head": false,
+  "frame": "data/panos/mapillary-320934142952791.jpg",
+  "frame_size": [
+    1280,
+    720
+  ],
+  "match": {
+    "max_abs_logit_diff": 5.626678466796875e-05,
+    "max_abs_prob_diff": 4.917383193969727e-07,
+    "same_decision": true
+  },
+  "cpu": "arm",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "tiles_per_frame": 28,
+  "rows": [
+    {
+      "runtime": "onnxruntime",
+      "threads": 1,
+      "tiles_per_s": 41.60369362604728,
+      "frames_per_s": 1.4509703080417833
+    },
+    {
+      "runtime": "onnxruntime",
+      "threads": 4,
+      "tiles_per_s": 152.32843243423093,
+      "frames_per_s": 4.649892180624508
+    },
+    {
+      "runtime": "onnxruntime",
+      "threads": "auto",
+      "tiles_per_s": 184.3725084853327,
+      "frames_per_s": 5.466248204701826
+    },
+    {
+      "runtime": "pytorch",
+      "threads": 1,
+      "tiles_per_s": 5.832055091440558
+    },
+    {
+      "runtime": "pytorch",
+      "threads": 4,
+      "tiles_per_s": 6.04318383629308
+    },
+    {
+      "runtime": "pytorch",
+      "threads": 6,
+      "tiles_per_s": 6.039507980701905
+    }
+  ]
+}
