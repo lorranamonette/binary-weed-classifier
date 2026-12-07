@@ -1,0 +1,18 @@
+# Does weighting the loss by inverse class frequency help find the rarer class, kudzu?
+base: configs/default.yaml
+reference: weighted
+
+# All three data sources (README sections 1 and 6), so street kudzu is in every test fold.
+# Keep this block the same in every ablation file: the baseline then trains only once.
+settings:
+  data:
+    manifests:
+      - data/inat/manifest.csv
+      - data/street/manifest.csv
+      - data/street_kudzu/manifest.csv
+
+variants:
+  weighted: {}
+  unweighted:
+    train:
+      class_weighting: false

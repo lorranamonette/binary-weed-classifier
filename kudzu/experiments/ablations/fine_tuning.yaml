@@ -1,0 +1,23 @@
+# Does unfreezing the backbone help?
+base: configs/default.yaml
+reference: full
+
+# All three data sources (README sections 1 and 6), so street kudzu is in every test fold.
+# Keep this block the same in every ablation file: the baseline then trains only once.
+settings:
+  data:
+    manifests:
+      - data/inat/manifest.csv
+      - data/street/manifest.csv
+      - data/street_kudzu/manifest.csv
+
+# trainable_layers lists the backbone layers that learn, by timm name; the output layer always does.
+# These names are for efficientnet_b0 (blocks.0 to blocks.6). Change them with the backbone.
+variants:
+  full: {}
+  partial:               # the last block onward, about 28% of the weights
+    ablation:
+      trainable_layers: [blocks.6, conv_head, bn2]
+  frozen:                # the output layer only
+    ablation:
+      trainable_layers: []

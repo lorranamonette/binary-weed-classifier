@@ -1,0 +1,22 @@
+# Does starting from ImageNet weights help?
+base: configs/default.yaml
+reference: pretrained
+
+# All three data sources (README sections 1 and 6), so street kudzu is in every test fold.
+# Keep this block the same in every ablation file: the baseline then trains only once.
+settings:
+  data:
+    manifests:
+      - data/inat/manifest.csv
+      - data/street/manifest.csv
+      - data/street_kudzu/manifest.csv
+
+variants:
+  pretrained: {}
+  # Same epochs as the pretrained model, so this measures the value of pretraining at a fixed
+  # training budget. The frozen warm-up epoch is off: freezing random features teaches nothing.
+  random_init:
+    model:
+      pretrained: false
+    train:
+      freeze_backbone_epochs: 0

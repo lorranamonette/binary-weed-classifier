@@ -1,0 +1,18 @@
+# Does augmentation improve generalization?
+base: configs/default.yaml
+reference: augmentation_on
+
+# All three data sources (README sections 1 and 6), so street kudzu is in every test fold.
+# Keep this block the same in every ablation file: the baseline then trains only once.
+settings:
+  data:
+    manifests:
+      - data/inat/manifest.csv
+      - data/street/manifest.csv
+      - data/street_kudzu/manifest.csv
+
+variants:
+  augmentation_on: {}
+  augmentation_off:      # training images get the plain resize + center crop used for testing
+    ablation:
+      augment: false

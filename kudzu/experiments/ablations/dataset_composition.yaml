@@ -1,0 +1,27 @@
+# Which training data does the model need to generalize?
+base: configs/default.yaml
+reference: all_sources
+
+# All three data sources (README sections 1 and 6), so street kudzu is in every test fold.
+# Keep this block the same in every ablation file: the baseline then trains only once.
+settings:
+  data:
+    manifests:
+      - data/inat/manifest.csv
+      - data/street/manifest.csv
+      - data/street_kudzu/manifest.csv
+
+# train_sources filters training and validation only. Every variant is tested on the same images
+# from all sources. inat = plant photos, street = kudzu-free street tiles,
+# street-near = street views near kudzu sightings (the only street kudzu).
+variants:
+  all_sources: {}
+  inat_only:
+    ablation:
+      train_sources: [inat]
+  inat_street:
+    ablation:
+      train_sources: [inat, street]
+  inat_street_near:
+    ablation:
+      train_sources: [inat, street-near]

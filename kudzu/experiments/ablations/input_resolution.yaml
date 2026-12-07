@@ -1,0 +1,23 @@
+# Does a larger input image help?
+base: configs/default.yaml
+reference: px224
+
+# All three data sources (README sections 1 and 6), so street kudzu is in every test fold.
+# Keep this block the same in every ablation file: the baseline then trains only once.
+settings:
+  data:
+    manifests:
+      - data/inat/manifest.csv
+      - data/street/manifest.csv
+      - data/street_kudzu/manifest.csv
+
+# Compute and GPU memory grow with the area: 320 px costs about 2x and 384 px about 3x. If memory
+# runs out, lower train.batch_size for every variant (--set train.batch_size=16), not just one.
+variants:
+  px224: {}
+  px320:
+    model:
+      image_size: 320
+  px384:
+    model:
+      image_size: 384
