@@ -2,7 +2,7 @@
 
 What the kudzu classifier scores, how it compares with simpler models, and how fast it runs on a laptop CPU. All numbers are on **iNaturalist photos and tiles of street imagery**. None of them comes from field footage (see [Limitations](#limitations)).
 
-Run on 2026-12-01 and 2026-12-02 on an Apple M2 Pro (16 GB), training on the GPU via MPS. Commands are run from the repository root with the virtual environment active.
+Sections 1 to 4 were run on 2026-12-01 and 2026-12-02 on an Apple M2 Pro (16 GB), training on the GPU via MPS. Section 5 was run on 2026-12-04 on a Windows desktop with an NVIDIA RTX 4070 Ti SUPER (16 GB, CUDA). Commands are run from the repository root with the virtual environment active.
 
 ## Summary
 
@@ -13,6 +13,7 @@ Run on 2026-12-01 and 2026-12-02 on an Apple M2 Pro (16 GB), training on the GPU
 | Kudzu-free street tiles wrongly flagged as kudzu | 13 of 3,498 (0.4%) |
 | Fine-tuning vs. the best frozen-feature model, same test split | Photos: F1 0.910 vs. 0.834. Street kudzu: AP 0.60 vs. 0.51 |
 | Full detector on a 1280×720 frame, ONNX Runtime on the M2 Pro CPU | **5.5 frames/s** (EfficientNet-B0), **9.1 frames/s** (MobileNetV3, speed only, untrained) |
+| Hyperparameter search: 3 learning rates and 3 weight decays, 5-fold cross-validation each, chosen by validation AP | The defaults win: **learning rate 3e-4, weight decay 0.05**. Learning rate 1e-3 drops street F1 to 0.56; weight decay barely matters |
 
 ![F1 of four models on plant photos and on street views near kudzu, same test images](docs/results/f1_by_source.png)
 
@@ -286,6 +287,70 @@ Panorama credits, all from Mapillary under CC BY-SA 4.0. The three annotated vie
 - Raleigh: _jcaruso, 2019-07-04, https://www.mapillary.com/app/?pKey=1234550800333071
 - Tokyo: mura, 2018-08-18, https://www.mapillary.com/app/?pKey=117299227072865
 
+## 5. Hyperparameter search
+
+Sections 1 to 4 train with the settings in `configs/default.yaml`, which were chosen once when the project was set up and never compared with anything. This section tests the two that matter most for fine-tuning: the **learning rate**, then the **weight decay** at the winning learning rate. Everything else stays at its default: EfficientNet-B0, 224 px, 15 epochs, batch 32, AdamW with a cosine schedule, the first epoch training only the new layer.
+
+```
+M="data.manifests=[data/team/inat/manifest.csv, data/team/street/manifest.csv, data/team/street_kudzu/manifest.csv]"
+python -m kudzu.classifier.crossval --out runs/hp_cv/lr1e-4 --folds 5 --set "$M" train.lr=1.0e-4 train.num_workers=8
+python -m kudzu.classifier.crossval --out runs/hp_cv/lr3e-4 --folds 5 --set "$M" train.lr=3.0e-4 train.num_workers=8
+python -m kudzu.classifier.crossval --out runs/hp_cv/lr1e-3 --folds 5 --set "$M" train.lr=1.0e-3 train.num_workers=8
+python -m kudzu.classifier.crossval --out runs/hp_cv/lr3e-4_wd0.01 --folds 5 --set "$M" train.lr=3.0e-4 train.weight_decay=0.01 train.num_workers=8
+python -m kudzu.classifier.crossval --out runs/hp_cv/lr3e-4_wd0.1 --folds 5 --set "$M" train.lr=3.0e-4 train.weight_decay=0.1 train.num_workers=8
+python -m kudzu.classifier.plot_search --root runs/hp_cv --out docs/results
+```
+
+Write the learning rates as `1.0e-4`, not `1e-4`. The `--set` values are read as YAML, which reads `1e-4` as text, and training then stops with a type error.
+
+**How the winner is chosen.** Each setting gets the same 5-fold cross-validation on the team data as section 1, with the same folds. Within a fold, training keeps the epoch with the best validation AP, and that AP is the setting's score for the fold. The winner is the setting with the highest score averaged over the 5 folds. **The test folds play no part in the choice**: each is scored once, after training, and those scores are reported for information only.
+
+25 training runs took about 15 minutes each, 6 h 15 min in all.
+
+### Learning rate
+
+| Learning rate | Validation AP | Test F1, iNaturalist | Test F1, street views near kudzu | Test AP, street views near kudzu |
+|---|---|---|---|---|
+| 1e-4 | 0.923 ± 0.031 | 0.911 ± 0.011 | 0.685 ± 0.141 | 0.786 ± 0.139 |
+| **3e-4 (default, chosen)** | **0.934 ± 0.027** | **0.927 ± 0.015** | **0.687 ± 0.145** | **0.803 ± 0.097** |
+| 1e-3 | 0.904 ± 0.060 | 0.904 ± 0.020 | 0.557 ± 0.190 | 0.695 ± 0.194 |
+
+Mean ± standard deviation over the 5 folds.
+
+![Learning-rate search: validation AP and test F1 per fold for three learning rates](docs/results/lr_search_folds.png)
+
+![Validation AP per epoch, mean over folds, for three learning rates](docs/results/lr_search_curves.png)
+
+- **1e-3 is too high.** It is last on every score and varies the most from fold to fold. Its street-view F1 falls by 0.13, the largest change anywhere in the search. Its mean validation AP also drops after epoch 12, while the other two level off.
+- **1e-4 is slightly too low.** It trains a little more slowly and finishes behind 3e-4 on validation AP and on photos (F1 0.911 vs. 0.927). On street views the two are level.
+- **The default learning rate stays.** 3e-4 has the best validation AP, and the best test scores too.
+
+### Weight decay, at learning rate 3e-4
+
+| Weight decay | Validation AP | Test F1, iNaturalist | Test F1, street views near kudzu | Test AP, street views near kudzu |
+|---|---|---|---|---|
+| 0.01 | 0.929 ± 0.031 | 0.923 ± 0.015 | 0.678 ± 0.119 | 0.832 ± 0.108 |
+| **0.05 (default, chosen)** | **0.934 ± 0.027** | **0.927 ± 0.015** | **0.687 ± 0.145** | 0.803 ± 0.097 |
+| 0.1 | 0.932 ± 0.025 | 0.921 ± 0.008 | 0.665 ± 0.134 | 0.810 ± 0.094 |
+
+The 0.05 row is the 3e-4 run from the learning-rate table.
+
+![Weight-decay search: validation AP and test F1 per fold for three weight decays](docs/results/wd_search_folds.png)
+
+**Weight decay barely matters here.** The three validation APs are within 0.005 of each other, and every test score is within 0.03, far inside the fold-to-fold spread. 0.05 has the best validation AP, so it stays. 0.01 has the best street AP (0.832), but the search does not choose on test scores, and the difference is well inside the spread (± 0.10).
+
+### Does the PC reproduce the Mac?
+
+The 3e-4 cross-validation repeats section 1 on different hardware and a newer PyTorch (2.11 with CUDA, against MPS on the Mac):
+
+| | Section 1 (Mac) | Section 5, 3e-4 (PC) |
+|---|---|---|
+| Test F1, iNaturalist | 0.922 ± 0.010 | 0.927 ± 0.015 |
+| Test F1, street views near kudzu | 0.692 ± 0.109 | 0.687 ± 0.145 |
+| Test AP, street views near kudzu | 0.803 ± 0.127 | 0.803 ± 0.097 |
+
+The averages agree to within 0.005. Single folds differ more, because GPU training is not bit-for-bit repeatable: fold 0's street F1 is 0.54 on the Mac and 0.43 on the PC. That fold has only 92 street kudzu tiles, so a few tiles moving across the threshold change its F1 a lot. This is why every setting in the search was run on the same PC, rather than compared with section 1.
+
 ## Limitations
 
 - **No field footage.** Kudzu had died back for the season before any could be recorded, so nothing here has been through a walking camera.
@@ -294,6 +359,7 @@ Panorama credits, all from Mapillary under CC BY-SA 4.0. The three annotated vie
 - **Tile classification, not detection.** The scores are per photo or per tile. How well the merged boxes in a full frame match where kudzu is has not been measured; section 4 only shows examples, including a likely false alarm. The street-view tiles in section 1 are the closest thing to what the detector sees.
 - **Calibration** was checked only by an earlier run, on whole iNaturalist test photos (expected calibration error 0.035). The percentage on a box comes from a tile, where it has not been checked.
 - **Each comparison is one split.** On photos, the gaps between models are much larger than the fine-tuned model's spread across folds (F1 ± 0.013). On street tiles, 2b uses the hardest fold and the spread across folds is large (± 0.11), so its street numbers show the ranking, not typical values. The three NumPy models were not cross-validated or tuned.
+- **Only two hyperparameters were searched**, at three values each (section 5). Epochs, batch size, image size, augmentation and the backbone are still the defaults. Image size is the most promising next one for street views, where kudzu is small and far away, but a larger image makes the detector slower.
 - **One training run per fold**, one seed. The fold-to-fold spread includes the effect of random initialization only once per fold.
 - **Two copies of the data.** Sections 1b and 2 use a fresh download in which about half the iNaturalist photos differ from the team copy used in section 1. Earlier commits report AP 0.966 ± 0.007 and F1 0.900 ± 0.007 for 5-fold cross-validation on the team's iNaturalist photos alone, close to both runs here.
 - **Speed is on an M2 Pro**, not a Raspberry Pi or drone computer. A Pi's CPU is several times slower, and that has not been measured. MobileNetV3 was timed but not trained, so its accuracy on kudzu is unknown.
@@ -307,7 +373,8 @@ New in this branch:
 - `kudzu/detection/export_onnx.py`: ONNX export, PyTorch check and CPU benchmark.
 - `kudzu/classifier/source_threshold.py`: re-pick the threshold for one source of a finished cross-validation, on its validation rows.
 - `kudzu/demo/snapshots.py`: run the demo's detector on the opening view of every panorama and save the annotated views.
-- `tests/test_summarize.py`, `tests/test_export_onnx.py`, `tests/test_snapshots.py`.
+- `kudzu/classifier/plot_search.py`: charts and per-fold tables for the hyperparameter search in section 5.
+- `tests/test_summarize.py`, `tests/test_export_onnx.py`, `tests/test_snapshots.py`, `tests/test_plot_search.py`.
 - `docs/results/`: the plots and benchmark files in this report.
 - `requirements.txt`: adds `onnx`, `onnxruntime` and `onnxscript`.
 
