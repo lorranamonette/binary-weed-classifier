@@ -35,6 +35,52 @@ camera / video / photos ──> sources ──> detectors ──> red boxes (inf
                               YoloDetector (ultralytics, needs box labels)
 ```
 
+## Preprocessing
+
+What happens to an image before the network sees it, and why.
+
+### Cleaning
+
+Nobody goes through the downloaded images by hand. Bad data is kept out when it is collected:
+
+| Step | Where | Why |
+|---|---|---|
+| Research-grade observations only | `fetch_inat.py`, `fetch_street_views.py` | At least two people agreed on the species, so the labels can be trusted |
+| Photos from May through October only, for every class | `fetch_inat.py` | Kudzu leaves die at the first frost. With winter photos in one class only, the model could learn "green means kudzu" from the season |
+| At most 25 photos per photographer per species, 2 per observation | `fetch_inat.py` | A few prolific users would otherwise fill a class with near-identical shots |
+| Each photo downloaded once | all fetch scripts, `street_tiles.py` | The same photo can be returned for two species or two nearby sightings |
+| Kudzu sightings located to within 15 m | `fetch_street_views.py` | The street photo has to be close enough to show the plant |
+| Grid cells marked unclear are discarded (2,239 of 12,330) | `street_tiles.py` | A cell that is half kudzu, or too far away to tell, would be a wrong label either way |
+| Photos that fail to download or open are skipped | `fetch_street.py`, `build_manifest.py --verify` | |
+
+During training a broken image stops the run. The original script scored it as "not kudzu" and carried on.
+
+### Normalization
+
+- **Orientation and color.** Phone photos are often stored sideways with a rotation flag. `load_image` applies the flag and converts to RGB, so training and the detector see the same upright image.
+- **Size.** For evaluation the short side is resized to 224 and the center 224×224 is cropped. Squashing the whole photo to a square would stretch leaves by a different amount for every photo shape. The detector resizes each square tile to 224×224, which does not distort it.
+- **Pixel values.** Scaled to 0-1, then each color channel has the pretrained network's mean subtracted and is divided by its standard deviation (`norm_stats` reads both from the timm model). The pretrained weights expect inputs on that scale. The values are saved in the checkpoint, so evaluation and the detector cannot use different ones.
+- **NumPy baselines.** Feature vectors are standardized with the mean and standard deviation of the training split only, so nothing about the test images reaches the model.
+
+### Splitting
+
+- **By group, not by image.** A group is one iNaturalist photographer, one KartaView drive, or one place (kudzu sightings that share a drive are joined into one place). A group is never in both training and testing. A random split puts near-identical photos of the same patch on both sides and inflates the test score; this was the main flaw of the original script.
+- **Stratified.** `StratifiedGroupKFold` keeps the class ratios about equal across folds, which matters with only 320 street kudzu tiles.
+- **Three roles.** Cross-validation has 5 folds. In each, about 15% of the training groups are set aside as validation, which picks the best epoch and the decision threshold. The test fold is scored once and chooses nothing.
+- **Class imbalance.** Kudzu is 12% of all 18,889 images (2,320) and 3% of the street tiles cut near sightings (320 of 10,091). The loss is weighted by class (`train.class_weighting`) so no images are thrown away to balance them, and results are reported as average precision and F1, not accuracy.
+
+### Feature engineering
+
+No features are designed by hand. The CNN learns them, starting from ImageNet weights. The choices that shape what it learns are:
+
+- **Tiles.** Street photos are cut into square tiles one third of the photo's height on a side, the size the detector uses, so the model trains on the same kind of view it is later shown.
+- **Crop scale.** Training crops cover 25% to 100% of the image, so close-up plant photos also appear as partial views like a tile.
+- **Augmentation.** Rotation up to 15°, horizontal flip, brightness, contrast and saturation changes, and occasional blur stand in for camera angle, lighting and missed focus. The hue shift is kept small because leaf color is a real signal.
+- **A look-alike class.** Poison ivy, wild grape and five other species are a class of their own, not part of "other", so the network has to learn what separates them from kudzu. Only the kudzu probability is used for detection.
+- **Baseline features.** The NumPy models use either 32×32 raw pixels or the 1,280 numbers a frozen EfficientNet-B0 produces per image. Comparing the two shows how much the pretrained features contribute ([RESULTS.md](RESULTS.md), section 2).
+
+Some of these choices are measured in `kudzu/experiments/results/ablation_metrics.csv` (two folds each). Adding street data matters most: trained on iNaturalist photos alone, the model flags 594 of 1,176 kudzu-free street tiles, against 9 with all three sources. Class weighting and augmentation are not supported by those two folds: scores were slightly higher with either one turned off.
+
 ## Layout
 
 ```
